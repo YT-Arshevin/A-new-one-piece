@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Ultimate Blox Fruits Lite</title>
+<style>
+body{margin:0;overflow:hidden;background:black;color:white;font-family:Arial;}
+canvas{display:block;}
+
+#ui{position:absolute;top:10px;left:10px;}
+#controls{position:absolute;bottom:20px;left:20px;}
+#auth{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#222;padding:20px;}
+button{padding:6px;margin:2px;}
+input{display:block;margin:5px;}
+</style>
+</head>
+<body>
+
+<div id="auth">
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Password">
+<input id="username" placeholder="Username">
+<button onclick="signup()">Sign Up</button>
+<button onclick="login()">Login</button>
+</div>
+
+<button id="logoutBtn" onclick="logout()" style="display:none;position:absolute;top:10px;right:10px;">Logout</button>
+
+<div id="ui">
+Lvl:<span id="level">1</span> XP:<span id="xp">0</span>
+Coins:<span id="coins">0</span> HP:<span id="hp">100</span>
+</div>
+
+<div id="controls">
+<button onclick="move('up')">⬆️</button><br>
+<button onclick="move('left')">⬅️</button>
+<button onclick="move('right')">➡️</button><br>
+<button onclick="move('down')">⬇️</button><br>
+<button onclick="castFireball()">🔥</button>
+<button onclick="castIce()">❄️</button>
+<button onclick="castLightning()">⚡</button>
+<button onclick="toggleBoat()">🚤</button>
+</div>
+
+<canvas id="game"></canvas>
+<canvas id="minimap" width="150" height="150" style="position:absolute;top:10px;right:10px;background:#111;"></canvas>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js"></script>
+
+<script>
+// FIREBASE
+const firebaseConfig={apiKey:"YOUR_KEY",authDomain:"YOUR_PROJECT.firebaseapp.com",databaseURL:"YOUR_DB_URL"};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth();
+const db=firebase.database();
+
+let playerId=null, profile={username:""}, serverId="server1";
+
+// AUTH
+function signup(){
+auth.createUserWithEmailAndPassword(email.value,password.value)
+.then(()=>saveProfile())
+.catch(e=>alert(e.message));
+}
+function login(){
+auth.signInWithEmailAndPassword(email.value,password.value)
+.catch(e=>alert(e.message));
+}
+function logout(){auth.signOut();}
+
+function saveProfile(){
+profile.username=username.value;
+db.ref("profiles/"+playerId).set(profile);
+}
+
+// LOAD USER
+auth.onAuthStateChanged(user=>{
+if(user){
+playerId=user.uid;
+auth.style.display="none";
+logoutBtn.style.display="block";
+loadData();
+}else{
+auth.style.display="block";
+logoutBtn.style.display="none";
+}
+});
+
+// GAME
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+
+let player={x:200,y:200,size:30,hp:100,xp:0,level:1,speed:5};
+let coins=0,inventory=[],enemies=[],projectiles=[],effects=[];
+let boss={x:1500,y:1200,hp:300};
+let camera={x:0,y:0};
+let world={width:3000,height:3000};
+let boat={active:false,speed:10};
+let npcs=[{x:300,y:300,type:"quest"}];
+let otherPlayers={};
+
+// MOVE
+function move(d){
+let s=boat.active?boat.speed:player.speed;
+if(d=="up")player.y-=s;
+if(d=="down")player.y+=s;
+if(d=="left")player.x-=s;
+if(d=="right")player.x+=s;
+}
+
+// ABILITIES
+function castFireball(){projectiles.push({x:player.x,y:player.y,dx:6,dy:0});createEffect(player.x,player.y,"fire");}
+function castIce(){projectiles.push({x:player.x,y:player.y,dx:0,dy:-6});createEffect(player.x,player.y,"ice");}
+function castLightning(){enemies.forEach(e=>e.hp-=20);}
+
+function createEffect(x,y,type){effects.push({x,y,type,frame:0});}
+
+// BOAT
+function toggleBoat(){if(player.x>2000||player.y>2000)boat.active=!boat.active;}
+
+// SPAWN
+setInterval(()=>enemies.push({x:Math.random()*3000,y:Math.random()*3000,hp:30}),2000);
+
+// UPDATE
+function update(){
+camera.x=player.x-canvas.width/2;
+camera.y=player.y-canvas.height/2;
+
+// PROJECTILES
+projectiles.forEach((p,i)=>{
+p.x+=p.dx;p.y+=p.dy;
+enemies.forEach((e,ei)=>{
+if(Math.hypot(p.x-e.x,p.y-e.y)<20){
+e.hp-=20;projectiles.splice(i,1);
+if(e.hp<=0){enemies.splice(ei,1);coins+=10;player.xp+=10;}
+}
+});
+});
+
+// EFFECTS
+effects.forEach((e,i)=>{e.frame++;if(e.frame>10)effects.splice(i,1);});
+
+// LEVEL
+if(player.xp>=50){player.level++;player.xp=0;}
+
+// BOSS
+let dx=player.x-boss.x,dy=player.y-boss.y;
+boss.x+=dx*0.005;boss.y+=dy*0.005;
+
+// MULTIPLAYER SEND
+if(playerId){
+db.ref("servers/"+serverId+"/"+playerId).set({
+x:player.x,y:player.y,name:profile.username
+});
+}
+}
+
+// RECEIVE PLAYERS
+if(db){
+db.ref("servers/"+serverId).on("value",snap=>{
+otherPlayers=snap.val()||{};
+});
+}
+
+// DRAW
+function draw(){
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+// PLAYER
+ctx.fillStyle="lime";
+ctx.fillRect(player.x-camera.x,player.y-camera.y,30,30);
+
+// ENEMIES
+ctx.fillStyle="red";
+enemies.forEach(e=>ctx.fillRect(e.x-camera.x,e.y-camera.y,20,20));
+
+// BOSS
+ctx.fillStyle="purple";
+ctx.fillRect(boss.x-camera.x,boss.y-camera.y,60,60);
+
+// EFFECTS
+effects.forEach(e=>{
+ctx.beginPath();
+ctx.arc(e.x-camera.x,e.y-camera.y,e.frame*2,0,Math.PI*2);
+ctx.strokeStyle=e.type=="fire"?"orange":"cyan";
+ctx.stroke();
+});
+
+// OTHER PLAYERS
+Object.keys(otherPlayers).forEach(id=>{
+if(id!==playerId){
+let p=otherPlayers[id];
+ctx.fillStyle="blue";
+ctx.fillRect(p.x-camera.x,p.y-camera.y,30,30);
+ctx.fillText(p.name,p.x-camera.x,p.y-camera.y-5);
+}
+});
+}
+
+// MINIMAP
+function drawMini(){
+let m=document.getElementById("minimap").getContext("2d");
+m.clearRect(0,0,150,150);
+let s=150/3000;
+m.fillStyle="lime";m.fillRect(player.x*s,player.y*s,5,5);
+m.fillStyle="purple";m.fillRect(boss.x*s,boss.y*s,5,5);
+}
+
+// UI
+function ui(){
+level.innerText=player.level;
+xp.innerText=player.xp;
+coins.innerText=coins;
+hp.innerText=Math.floor(player.hp);
+}
+
+// SAVE/LOAD
+function save(){
+if(playerId){
+db.ref("players/"+playerId).set({
+level:player.level,xp:player.xp,coins:coins
+});
+}
+}
+function loadData(){
+db.ref("players/"+playerId).once("value").then(s=>{
+let d=s.val();
+if(d){player.level=d.level;coins=d.coins;}
+});
+}
+
+// LOOP
+function loop(){
+update();
+draw();
+drawMini();
+ui();
+requestAnimationFrame(loop);
+}
+loop();
+
+// AUTO SAVE
+setInterval(save,5000);
+
+// BASIC ANTICHEAT
+let lastX=player.x,lastY=player.y;
+setInterval(()=>{
+if(Math.abs(player.x-lastX)>50){player.x=lastX;}
+if(Math.abs(player.y-lastY)>50){player.y=lastY;}
+lastX=player.x;lastY=player.y;
+},200);
+
+</script>
+</body>
+  </html>
